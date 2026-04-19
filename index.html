@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <!-- ズーム防止と適切なスケール設定 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>RLC交流回路 インピーダンス・シミュレーション</title>
+    <style>
+        /* 基本リセットとフォント設定 */
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: #f0f2f5;
+            color: #333;
+            overflow: auto;
+        }
+
+        /* 縦向きスマホ用オーバーレイ警告 */
+        #portrait-warning {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100vw; height: 100vh;
+            background: rgba(0, 0, 0, 0.85);
+            color: white;
+            z-index: 9999;
+            justify-content: center;
+            align-items: center;
+            font-size: 1.2rem;
+            font-weight: bold;
+            text-align: center;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+
+        @media (orientation: portrait) {
+            #portrait-warning {
+                display: flex;
+            }
+        }
+
+        /* メインレイアウト: 上2/3 キャンバス, 下1/3 コンパネ */
+        .app-container {
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+
+        /* キャンバス領域 (上2/3) */
+        .canvas-wrapper {
+            flex: 2;
+            position: relative;
+            background-color: #ffffff;
+            min-height: 0;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* コントロールパネル領域 (下1/3) */
+        .controls-wrapper {
+            flex: 1;
+            padding: 15px 30px;
+            background-color: #ffffff;
+            box-shadow: 0 -4px 15px rgba(0,0,0,0.05);
+            box-sizing: border-box;
+            overflow-y: auto;
+            border-top: 1px solid #e0e0e0;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* スライダーと数式を横に並べるレイアウト */
+        .controls-content {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px;
+            align-items: center;
+            height: 100%;
+        }
+
+        .controls-grid {
+            flex: 2;
+            min-width: 300px;
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 10px 40px;
+            margin-bottom: 0;
+        }
+
+        /* 各グループのテーマカラー設定 */
+        .group-R { --theme-color: #e53935; }
+        .group-L { --theme-color: #1e88e5; }
+        .group-C { --theme-color: #43a047; }
+        .group-power { --theme-color: #424242; }
+
+        .control-group {
+            margin-bottom: 5px;
+        }
+
+        .control-group label {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 5px;
+            font-weight: 700; /* 視認性向上のため太字に */
+            font-size: 14px;
+            color: var(--theme-color); /* 素子に対応した色を適用 */
+        }
+
+        .val-display {
+            font-weight: 800;
+            font-size: 16px;
+            font-variant-numeric: tabular-nums;
+            /* 色は親(label)から継承されるため指定不要 */
+        }
+
+        /* カスタムスライダー */
+        input[type="range"] {
+            -webkit-appearance: none;
+            width: 100%;
+            height: 8px; /* 視認性向上のためバーを太く */
+            border-radius: 4px;
+            background: #e0e0e0; /* 背景を少し濃く */
+            outline: none;
+            margin: 12px 0;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 28px; /* つまみを少し大きく */
+            height: 28px;
+            border-radius: 50%;
+            background: var(--theme-color); /* テーマカラー適用 */
+            cursor: pointer;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.25);
+            transition: transform 0.1s; /* アニメーション追加 */
+        }
+
+        input[type="range"]::-webkit-slider-thumb:active {
+            transform: scale(1.15); /* 操作時のフィードバック */
+        }
+
+        input[type="range"]::-moz-range-thumb {
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            background: var(--theme-color); /* テーマカラー適用 */
+            cursor: pointer;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.25);
+            border: none;
+            transition: transform 0.1s;
+        }
+
+        input[type="range"]::-moz-range-thumb:active {
+            transform: scale(1.15); /* 操作時のフィードバック */
+        }
+
+        /* 教科書風の数式表示ボックス */
+        .formula-display {
+            flex: 1.5;
+            min-width: 350px;
+            background: #f8f9fa;
+            padding: 15px 20px;
+            border-radius: 8px;
+            border: 1px solid #dee2e6;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            box-shadow: inset 0 2px 4px rgba(0,0,0,0.02);
+        }
+
+        math {
+            font-size: 1.15rem;
+            color: #212529;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 縦向き警告オーバーレイ -->
+    <div id="portrait-warning">
+        <p>シミュレーションを最適に表示するため、<br>端末を横向きにしてご使用ください。</p>
+    </div>
+
+    <div class="app-container">
+        <!-- 上部：描画キャンバス -->
+        <div class="canvas-wrapper" id="canvas-container">
+            <canvas id="sim-canvas"></canvas>
+        </div>
+
+        <!-- 下部：コントロールパネル -->
+        <div class="controls-wrapper">
+            <div class="controls-content">
+                <div class="controls-grid">
+                    <!-- 各コントロールグループに色のクラスを付与 -->
+                    <div class="control-group group-R">
+                        <label>抵抗 R [Ω] <span class="val-display" id="val-R">50</span></label>
+                        <input type="range" id="slider-R" min="10" max="300" step="1" value="50">
+                    </div>
+                    <div class="control-group group-L">
+                        <label>自己インダクタンス L [mH] <span class="val-display" id="val-L">100</span></label>
+                        <input type="range" id="slider-L" min="10" max="1000" step="1" value="100">
+                    </div>
+                    <div class="control-group group-C">
+                        <label>電気容量 C [μF] <span class="val-display" id="val-C">50</span></label>
+                        <input type="range" id="slider-C" min="10" max="200" step="1" value="50">
+                    </div>
+                    <div class="control-group group-power">
+                        <label>電源周波数 f [Hz] <span class="val-display" id="val-f">50</span></label>
+                        <input type="range" id="slider-f" min="20" max="100" step="1" value="50">
+                    </div>
+                    <div class="control-group group-power">
+                        <label>電源電圧(最大値) <span class="val-display" id="val-V0">100</span></label>
+                        <input type="range" id="slider-V0" min="10" max="200" step="1" value="100">
+                    </div>
+                </div>
+                
+                <!-- MathMLを用いた教科書風の数式 -->
+                <div class="formula-display">
+                    <div style="font-weight:bold; margin-bottom: 10px; color: #555; font-size: 0.9em; border-bottom: 1px solid #ddd; padding-bottom: 5px;">【基本公式】</div>
+                    <math display="block" style="margin-bottom: 15px;">
+                        <mi>ω</mi><mo>=</mo><mn>2</mn><mi>π</mi><mi>f</mi><mo>,</mo>
+                        <mspace width="1.5em"/>
+                        <msub><mi>X</mi><mi>L</mi></msub><mo>=</mo><mi>ω</mi><mi>L</mi><mo>,</mo>
+                        <mspace width="1.5em"/>
+                        <msub><mi>X</mi><mi>C</mi></msub><mo>=</mo><mfrac><mn>1</mn><mrow><mi>ω</mi><mi>C</mi></mrow></mfrac>
+                    </math>
+                    <math display="block">
+                        <mi>Z</mi><mo>=</mo><msqrt><msup><mi>R</mi><mn>2</mn></msup><mo>+</mo><msup><mrow><mo>(</mo><msub><mi>X</mi><mi>L</mi></msub><mo>-</mo><msub><mi>X</mi><mi>C</mi></msub><mo>)</mo></mrow><mn>2</mn></msup></msqrt><mo>,</mo>
+                        <mspace width="1.5em"/>
+                        <mi>tan</mi><mi>θ</mi><mo>=</mo><mfrac><mrow><msub><mi>X</mi><mi>L</mi></msub><mo>-</mo><msub><mi>X</mi><mi>C</mi></msub></mrow><mi>R</mi></mfrac>
+                    </math>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- 状態変数・物理パラメータ ---
+        let R = 50;  // 抵抗 [Ω]
+        let L_mH = 100; // 自己インダクタンス [mH]
+        let C_uF = 50;  // 電気容量 [μF]
+        let f_Hz = 50;  // 周波数 [Hz]
+        let V0 = 100;   // 最大電圧 [V]
+        
+        let XL = 0;       // 誘導性リアクタンス [Ω]
+        let XC = 0;       // 容量性リアクタンス [Ω]
+        let Z = 0;        // インピーダンス [Ω]
+        let I0 = 0;       // 最大電流 [A]
+        let theta = 0;    // 位相差 [rad]
+        let thetaDeg = 0; // 位相差 [deg]
+        
+        let omega = 0;    // 角周波数 [rad/s]
+
+        let time = 0;
+        let lastTime = performance.now();
+
+        // --- Canvasの初期化 ---
+        const canvas = document.getElementById('sim-canvas');
+        const ctx = canvas.getContext('2d');
+        let logicalWidth, logicalHeight;
+
+        function resizeCanvas() {
+            const container = document.getElementById('canvas-container');
+            const rect = container.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            logicalWidth = rect.width;
+            logicalHeight = rect.height;
+            
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // --- 物理計算関数 ---
+        function calculatePhysics() {
+            R = parseFloat(document.getElementById('slider-R').value);
+            L_mH = parseFloat(document.getElementById('slider-L').value);
+            C_uF = parseFloat(document.getElementById('slider-C').value);
+            f_Hz = parseFloat(document.getElementById('slider-f').value);
+            V0 = parseFloat(document.getElementById('slider-V0').value);
+
+            omega = 2 * Math.PI * f_Hz;
+            
+            const L = L_mH * 1e-3;
+            const C = C_uF * 1e-6;
+
+            XL = omega * L;
+            XC = 1 / (omega * C);
+            Z = Math.sqrt(R * R + Math.pow(XL - XC, 2));
+            I0 = V0 / Z;
+            theta = Math.atan2(XL - XC, R);
+            thetaDeg = theta * 180 / Math.PI;
+
+            // コンパネ数値の更新
+            document.getElementById('val-R').innerText = R;
+            document.getElementById('val-L').innerText = L_mH;
+            document.getElementById('val-C').innerText = C_uF;
+            document.getElementById('val-f').innerText = f_Hz;
+            document.getElementById('val-V0').innerText = V0;
+        }
+
+        // イベントリスナーの登録
+        document.getElementById('slider-R').addEventListener('input', calculatePhysics);
+        document.getElementById('slider-L').addEventListener('input', calculatePhysics);
+        document.getElementById('slider-C').addEventListener('input', calculatePhysics);
+        document.getElementById('slider-f').addEventListener('input', calculatePhysics);
+        document.getElementById('slider-V0').addEventListener('input', calculatePhysics);
+
+        calculatePhysics();
+
+        // --- 下付き文字描画ユーティリティ ('_' を検知して下付きにする) ---
+        function drawSubscriptText(ctx, text, x, y, align="left", textColor="#000") {
+            const parts = text.split('_');
+            const baseFont = 'bold 15px sans-serif';
+            const subFont = 'bold 11px sans-serif';
+            
+            // 全体の描画幅を計算
+            let totalWidth = 0;
+            ctx.font = baseFont;
+            totalWidth += ctx.measureText(parts[0]).width;
+            for (let i = 1; i < parts.length; i++) {
+                ctx.font = subFont;
+                totalWidth += ctx.measureText(parts[i][0]).width;
+                ctx.font = baseFont;
+                totalWidth += ctx.measureText(parts[i].substring(1)).width;
+            }
+
+            let currentX = x;
+            if (align === "center") currentX -= totalWidth / 2;
+            if (align === "right") currentX -= totalWidth;
+
+            // ★ 視認性向上のため、文字の背面に半透明の白背景（白抜き）を描画
+            ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+            ctx.fillRect(currentX - 4, y - 14, totalWidth + 8, 18);
+
+            // テキストの色を設定
+            ctx.fillStyle = textColor;
+
+            // 描画実行
+            ctx.font = baseFont;
+            ctx.fillText(parts[0], currentX, y);
+            currentX += ctx.measureText(parts[0]).width;
+
+            for (let i = 1; i < parts.length; i++) {
+                const subChar = parts[i][0];
+                const restStr = parts[i].substring(1);
+
+                // 下付き文字
+                ctx.font = subFont;
+                ctx.fillText(subChar, currentX, y + 5); // 5px 下げる
+                currentX += ctx.measureText(subChar).width;
+
+                // 残りの文字列
+                ctx.font = baseFont;
+                ctx.fillText(restStr, currentX, y);
+                currentX += ctx.measureText(restStr).width;
+            }
+        }
+
+        // --- 矢印描画関数 (重なりを防ぐためラベルの配置を細かく設定可能に) ---
+        function drawArrow(ctx, fromX, fromY, toX, toY, color, label, lineWidth = 4, labelPos = 1.0, offsetX = 0, offsetY = 0, align="left") {
+            const headLen = 14;
+            const dx = toX - fromX;
+            const dy = toY - fromY;
+            const angle = Math.atan2(dy, dx);
+            const dist = Math.sqrt(dx*dx + dy*dy);
+
+            if (dist < 1) return;
+
+            ctx.strokeStyle = color;
+            ctx.fillStyle = color;
+            ctx.lineWidth = lineWidth;
+            
+            ctx.beginPath();
+            ctx.moveTo(fromX, fromY);
+            ctx.lineTo(toX, toY);
+            ctx.stroke();
+            
+            ctx.beginPath();
+            ctx.moveTo(toX, toY);
+            ctx.lineTo(toX - headLen * Math.cos(angle - Math.PI / 6), toY - headLen * Math.sin(angle - Math.PI / 6));
+            ctx.lineTo(toX - headLen * Math.cos(angle + Math.PI / 6), toY - headLen * Math.sin(angle + Math.PI / 6));
+            ctx.lineTo(toX, toY);
+            ctx.fill();
+
+            // ★ ラベルを矢印の先端や指定位置からオフセットさせて描画（文字色も矢印に合わせる）
+            if (label) {
+                const lx = fromX + dx * labelPos + offsetX;
+                const ly = fromY + dy * labelPos + offsetY;
+                drawSubscriptText(ctx, label, lx, ly, align, color);
+            }
+        }
+
+        // --- 各エリアの描画関数 ---
+
+        // 1. インピーダンス・ベクトル図
+        function drawVectorDiagram(cx, cy, cw, ch) {
+            // 原点の設定（左側は使わないので左に寄せて詰める）
+            const padX = 60; // 左側の余白
+            const ox = cx - cw / 2 + padX;
+            const oy = cy + ch * 0.1;
+            
+            const padRight = 80;
+            const padTop = 60;
+            const padBottom = 60;
+
+            const availX = (cx + cw / 2) - ox - padRight;
+            const availY_up = oy - (cy - ch / 2) - padTop;
+            const availY_down = (cy + ch / 2) - oy - padBottom;
+
+            const fixedMaxVal = 120;
+            let scale = Math.min(availX, availY_up, availY_down) / fixedMaxVal;
+            if (scale > 10) scale = 10; // より大きく拡大できるように上限を緩和
+
+            // グリッド軸
+            ctx.strokeStyle = '#e0e0e0';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(cx - cw/2 + 20, oy); ctx.lineTo(cx + cw/2 - 20, oy);
+            ctx.moveTo(ox, cy - ch/2 + 30); ctx.lineTo(ox, cy + ch/2 - 10);
+            ctx.stroke();
+
+            const R_len = R * scale;
+            const XL_len = XL * scale;
+            const XC_len = XC * scale;
+            const X_len = (XL - XC) * scale;
+
+            // ★ ベクトルの描画 (短い時でも重ならないよう、先端(1.0)基準で外側に逃がす)
+            // R: 矢印の先端の右側
+            drawArrow(ctx, ox, oy, ox + R_len, oy, '#e53935', `R = ${R}Ω`, 4, 1.0, 10, 5, "left");
+            
+            // XL: 矢印の先端の上側
+            drawArrow(ctx, ox, oy, ox, oy - XL_len, '#1e88e5', `X_L = ${XL.toFixed(1)}Ω`, 4, 1.0, 0, -15, "center");
+            
+            // XC: 矢印の先端の下側
+            drawArrow(ctx, ox, oy, ox, oy + XC_len, '#43a047', `X_C = ${XC.toFixed(1)}Ω`, 4, 1.0, 0, 25, "center");
+            
+            // 合成リアクタンス (グレーの矢印)
+            drawArrow(ctx, ox, oy, ox, oy - X_len, '#757575', '', 4);
+
+            // ベクトル合成の補助線 (長方形を描く点線)
+            ctx.setLineDash([5, 5]);
+            ctx.strokeStyle = '#bdbdbd';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(ox + R_len, oy);
+            ctx.lineTo(ox + R_len, oy - X_len); // Rの先端からZの先端へ
+            ctx.moveTo(ox, oy - X_len);
+            ctx.lineTo(ox + R_len, oy - X_len); // グレーの矢印の先端からZの先端へ
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Z: 矢印の先端の右斜め外側
+            drawArrow(ctx, ox, oy, ox + R_len, oy - X_len, '#8e24aa', `Z = ${Z.toFixed(1)}Ω`, 5, 1.0, 15, (X_len > 0 ? -5 : 15), "left");
+
+            // 位相角θ
+            if (R > 0) {
+                const thetaRad = Math.atan2(XL - XC, R);
+                
+                // ★ 濃い紫色の円弧 (位相差の部分のみを描画)
+                ctx.beginPath();
+                // 描画方向を修正 (0度からZの角度まで、最短距離で描画する)
+                ctx.arc(ox, oy, 40, 0, -thetaRad, thetaRad > 0);
+                ctx.strokeStyle = 'rgba(142, 36, 170, 1.0)'; 
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                
+                const labelAngle = -thetaRad / 2;
+                // 円弧の中間点の少し外側を計算
+                const lx = ox + 45 * Math.cos(labelAngle);
+                const ly = oy + 45 * Math.sin(labelAngle) + 5; 
+                
+                // 角度が小さすぎる場合はRと重なるため手動で位置をずらす
+                if (Math.abs(thetaDeg) < 15) {
+                    drawSubscriptText(ctx, `θ = ${Math.abs(thetaDeg).toFixed(1)}°`, ox + 50, oy - 20, "left", '#8e24aa');
+                } else {
+                    drawSubscriptText(ctx, `θ = ${Math.abs(thetaDeg).toFixed(1)}°`, lx, ly, "left", '#8e24aa');
+                }
+            }
+        }
+
+        // 2. 回路図とオシロスコープの描画
+        function drawCircuit(cx, cy, cw, ch) {
+            const rectW = Math.max(280, Math.min(cw * 0.85, 550));
+            const rectH = Math.max(180, Math.min(ch * 0.8, 350));
+            
+            const drawCy = cy + 10; 
+            const startX = cx - rectW / 2;
+            const startY = drawCy - rectH / 2;
+
+            // ★ 豆電球の明るさを大袈裟に表現 (非線形スケーリングで電流の違いをハッキリと)
+            const brightness = Math.min(1.0, Math.pow(Math.abs(I0) / 8.0, 0.6));
+
+            ctx.strokeStyle = '#424242';
+            ctx.lineWidth = 2;
+            ctx.lineJoin = 'round';
+
+            // 左辺と右辺
+            ctx.beginPath();
+            ctx.moveTo(startX, startY); ctx.lineTo(startX, startY + rectH);
+            ctx.moveTo(startX + rectW, startY); ctx.lineTo(startX + rectW, startY + rectH);
+            ctx.stroke();
+
+            // 上辺の部品配置
+            const partWidth = rectW / 4;
+            const cX = startX + partWidth * 0.5;
+            const lX = startX + partWidth * 1.5;
+            const rX = startX + partWidth * 2.5;
+            const bX = startX + partWidth * 3.5;
+
+            // 配線
+            ctx.beginPath();
+            ctx.moveTo(startX, startY); ctx.lineTo(cX - 5, startY);
+            ctx.moveTo(cX + 5, startY); ctx.lineTo(lX - 15, startY);
+            ctx.moveTo(lX + 15, startY); ctx.lineTo(rX - 15, startY);
+            ctx.moveTo(rX + 15, startY); ctx.lineTo(bX - 25, startY); 
+            ctx.moveTo(bX + 10, startY); ctx.lineTo(startX + rectW, startY); 
+            ctx.stroke();
+
+            // C 
+            ctx.strokeStyle = '#43a047';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(cX - 5, startY - 15); ctx.lineTo(cX - 5, startY + 15);
+            ctx.moveTo(cX + 5, startY - 15); ctx.lineTo(cX + 5, startY + 15);
+            ctx.stroke();
+
+            // L 
+            ctx.strokeStyle = '#1e88e5';
+            ctx.beginPath();
+            ctx.moveTo(lX - 15, startY);
+            for(let i = 0; i < 3; i++) {
+                ctx.arc(lX - 10 + i * 10, startY, 5, Math.PI, 0, false);
+            }
+            ctx.stroke();
+
+            // R
+            ctx.fillStyle = '#fff';
+            ctx.strokeStyle = '#e53935';
+            ctx.fillRect(rX - 15, startY - 6, 30, 12);
+            ctx.strokeRect(rX - 15, startY - 6, 30, 12);
+            ctx.strokeStyle = '#424242'; 
+            ctx.lineWidth = 2;
+
+            // 豆電球 (リアル表現)
+            ctx.fillStyle = '#90a4ae';
+            ctx.fillRect(bX - 25, startY - 2, 15, 4); 
+            ctx.fillRect(bX + 10, startY - 2, 15, 4); 
+
+            ctx.fillStyle = '#263238';
+            ctx.fillRect(bX - 12, startY - 6, 24, 12);
+
+            ctx.fillStyle = '#78909c';
+            ctx.fillRect(bX - 10, startY - 18, 20, 12);
+
+            ctx.strokeStyle = '#cfd8dc';
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(bX - 3, startY - 18); ctx.lineTo(bX - 3, startY - 26); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(bX + 3, startY - 18); ctx.lineTo(bX + 3, startY - 26); ctx.stroke();
+            
+            ctx.strokeStyle = '#ffb300';
+            ctx.beginPath(); ctx.moveTo(bX - 3, startY - 26); ctx.lineTo(bX, startY - 30); ctx.lineTo(bX + 3, startY - 26); ctx.stroke();
+
+            // ★ 発光エフェクト (複数のグラデーションと加算合成による温かみのあるガウス表現)
+            const bulbY = startY - 26;
+            if (brightness > 0.05) {
+                ctx.save();
+                ctx.globalCompositeOperation = "screen"; // 光の加算合成
+                
+                // 1層目: 外側の広く淡い光 (オレンジ系)
+                const r1 = 16 + brightness * 60;
+                let grad1 = ctx.createRadialGradient(bX, bulbY, 5, bX, bulbY, r1);
+                grad1.addColorStop(0, `rgba(255, 140, 0, ${brightness * 0.7})`);
+                grad1.addColorStop(1, 'rgba(255, 100, 0, 0)');
+                ctx.fillStyle = grad1;
+                ctx.beginPath(); ctx.arc(bX, bulbY, r1, 0, Math.PI * 2); ctx.fill();
+
+                // 2層目: 中間の柔らかい光 (黄色系)
+                const r2 = 16 + brightness * 30;
+                let grad2 = ctx.createRadialGradient(bX, bulbY, 2, bX, bulbY, r2);
+                grad2.addColorStop(0, `rgba(255, 215, 0, ${brightness * 0.9})`);
+                grad2.addColorStop(1, 'rgba(255, 200, 0, 0)');
+                ctx.fillStyle = grad2;
+                ctx.beginPath(); ctx.arc(bX, bulbY, r2, 0, Math.PI * 2); ctx.fill();
+
+                // 3層目: 芯の強い光 (白系)
+                const r3 = 16 + brightness * 10;
+                let grad3 = ctx.createRadialGradient(bX, bulbY, 0, bX, bulbY, r3);
+                grad3.addColorStop(0, `rgba(255, 255, 220, ${brightness})`);
+                grad3.addColorStop(1, 'rgba(255, 255, 200, 0)');
+                ctx.fillStyle = grad3;
+                ctx.beginPath(); ctx.arc(bX, bulbY, r3, 0, Math.PI * 2); ctx.fill();
+                
+                ctx.restore();
+            }
+
+            // ガラス球の輪郭とハイライト
+            ctx.strokeStyle = '#bdbdbd';
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.arc(bX, bulbY, 16, 0, Math.PI * 2); ctx.stroke();
+            ctx.fillStyle = 'rgba(255,255,255,0.6)';
+            ctx.beginPath(); ctx.arc(bX - 5, bulbY - 6, 4, 0, Math.PI * 2); ctx.fill();
+
+            ctx.fillStyle = '#43a047'; ctx.font = 'bold 14px sans-serif'; ctx.fillText('C', cX - 6, startY - 25);
+            ctx.fillStyle = '#1e88e5'; ctx.fillText('L', lX - 5, startY - 25);
+            ctx.fillStyle = '#e53935'; ctx.fillText('R', rX - 5, startY - 25);
+
+            // --- 下辺 (電源装置) ---
+            const psW = 90;
+            const psH = 45;
+            const psX = cx - psW / 2;
+            const psY = startY + rectH - psH / 2;
+
+            ctx.strokeStyle = '#424242';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(startX, startY + rectH); ctx.lineTo(psX, startY + rectH);
+            ctx.moveTo(psX + psW, startY + rectH); ctx.lineTo(startX + rectW, startY + rectH);
+            ctx.stroke();
+
+            ctx.fillStyle = '#eceff1'; ctx.fillRect(psX, psY, psW, psH);
+            ctx.strokeStyle = '#90a4ae'; ctx.strokeRect(psX, psY, psW, psH);
+            
+            ctx.fillStyle = '#263238'; ctx.fillRect(psX + 8, psY + 8, 42, 16);
+            ctx.fillStyle = '#64ffda'; ctx.font = '11px monospace'; ctx.fillText(`${V0}V`, psX + 12, psY + 20);
+
+            ctx.fillStyle = '#455a64'; ctx.beginPath(); ctx.arc(psX + 70, psY + 16, 7, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = '#d32f2f'; ctx.beginPath(); ctx.arc(psX + 25, psY + 35, 4, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = '#212121'; ctx.beginPath(); ctx.arc(psX + 65, psY + 35, 4, 0, Math.PI*2); ctx.fill();
+
+            ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(psX + 40, psY + 35);
+            ctx.quadraticCurveTo(psX + 43, psY + 32, 45 + psX, psY + 35);
+            ctx.quadraticCurveTo(psX + 47, psY + 38, 50 + psX, psY + 35);
+            ctx.stroke();
+
+            ctx.fillStyle = '#000'; ctx.font = 'bold 12px sans-serif';
+            ctx.fillText('交流電源', psX + 20, psY + 60);
+
+            // --- 回路内に組み込まれたオシロスコープ ---
+            // ★ オシロスコープのサイズを回路枠内で最大限大きく表示するように係数を変更
+            const oscW = Math.max(180, rectW * 0.75);
+            const oscH = Math.max(120, rectH * 0.65);
+            const oscX = cx - oscW / 2;
+            const oscY = drawCy - oscH / 2;
+
+            ctx.fillStyle = '#cfd8dc';
+            ctx.beginPath(); ctx.roundRect(oscX, oscY, oscW, oscH, 8); ctx.fill();
+            ctx.strokeStyle = '#90a4ae'; ctx.lineWidth = 2; ctx.stroke();
+            
+            ctx.fillStyle = '#37474f';
+            ctx.font = 'bold 10px sans-serif';
+            ctx.fillText('OSCILLOSCOPE', oscX + 10, oscY + oscH - 6);
+
+            const gx = oscX + 10;
+            const gy = oscY + 10;
+            const gw = oscW - 40; 
+            const gh = oscH - 25; 
+
+            ctx.fillStyle = '#112211'; 
+            ctx.fillRect(gx, gy, gw, gh);
+
+            // ★ 波形が画面外にはみ出さないようクリッピング(切り抜き)領域を設定
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(gx, gy, gw, gh);
+            ctx.clip();
+
+            const pX = gx + gw + 5;
+            ctx.fillStyle = '#607d8b';
+            ctx.beginPath(); ctx.arc(pX + 12, gy + 15, 6, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(pX + 12, gy + 35, 6, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = '#263238';
+            ctx.fillRect(pX + 4, gy + 55, 16, 8);
+
+            const midY = gy + gh / 2;
+            const T = 1 / f_Hz; 
+            const maxT = 5 * T; 
+
+            ctx.strokeStyle = '#1b5e20';
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(gx, midY); ctx.lineTo(gx + gw, midY); ctx.stroke();
+
+            ctx.fillStyle = '#ff5252'; ctx.font = '10px sans-serif'; ctx.fillText('V', gx + 5, gy + 12);
+            ctx.fillStyle = '#448aff'; ctx.fillText('I', gx + 5, gy + 24);
+
+            ctx.strokeStyle = '#ff5252';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            for(let x = 0; x <= gw; x += 2) {
+                const t_plot = (x / gw) * maxT; 
+                const v = V0 * Math.sin(omega * t_plot);
+                const y = midY - v * (gh / 2.5 / 200); 
+                if (x === 0) ctx.moveTo(gx + x, y);
+                else ctx.lineTo(gx + x, y);
+            }
+            ctx.stroke();
+
+            ctx.strokeStyle = '#448aff';
+            ctx.beginPath();
+            for(let x = 0; x <= gw; x += 2) {
+                const t_plot = (x / gw) * maxT; 
+                const current_i = I0 * Math.sin(omega * t_plot - theta);
+                // ★ 電流値が見えやすいよう、スケールを4倍に拡大 (分母を20から5に変更)
+                const y = midY - current_i * (gh / 2.5 / 5.0); 
+                if (x === 0) ctx.moveTo(gx + x, y);
+                else ctx.lineTo(gx + x, y);
+            }
+            ctx.stroke();
+
+            // ★ クリッピング解除
+            ctx.restore();
+        }
+
+        // --- メイン描画・アニメーションループ ---
+        function drawAll() {
+            ctx.clearRect(0, 0, logicalWidth, logicalHeight);
+            const w = logicalWidth;
+            const h = logicalHeight;
+            
+            // 常に左半分にベクトル図、右半分に回路図を描画（上2/3の領域を使用）
+            drawVectorDiagram(w * 0.25, h / 2, w * 0.5, h);
+            drawCircuit(w * 0.75, h / 2, w * 0.5, h);
+        }
+
+        function animate(currentTime) {
+            const deltaTime = currentTime - lastTime;
+            lastTime = currentTime;
+            
+            time += (deltaTime / 1000) * 0.02; 
+            
+            drawAll();
+            requestAnimationFrame(animate);
+        }
+
+        requestAnimationFrame(animate);
+
+    </script>
+</body>
+</html>
